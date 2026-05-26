@@ -41,6 +41,7 @@
             width: 90px; height: 70px; border-radius: 8px; border: 2px solid var(--t-100); 
             background: white; display: flex; flex-direction: column; align-items: center; justify-content: center; 
             position: relative; transition: all 0.2s; box-shadow: 0 2px 4px rgba(0,0,0,0.02);
+            cursor: pointer;
         }
         .seat-full { border-color: var(--t-400); background-color: white; box-shadow: 0 4px 10px rgba(0,0,0,0.05); }
         .desk.over { border: 2px dashed var(--t-500); transform: scale(1.05); z-index: 10; }
@@ -60,6 +61,11 @@
         .edit-input { border-bottom: 1px solid transparent; transition: all 0.2s; background: transparent; }
         .edit-input:focus { border-bottom: 1px solid var(--t-400); outline: none; background: white; }
         .drop-active { border: 2px dashed var(--t-500) !important; background-color: var(--t-50) !important; }
+        
+        /* 학생 리스트 드래그 스타일 */
+        .student-item { cursor: grab; transition: background 0.2s; }
+        .student-item:active { cursor: grabbing; }
+        .student-seated { opacity: 0.5; background-color: #f3f4f6; }
 
         @media print { 
             .no-print { display: none !important; } 
@@ -88,10 +94,15 @@
                 
                 <div class="relative group">
                     <button onclick="toggleExportMenu()" class="bg-gray-700 text-white px-4 py-2 rounded-lg hover:bg-gray-800 font-bold text-sm">🖨️ 출력 ▼</button>
-                    <div id="exportMenu" class="card absolute right-0 top-full mt-2 w-40 overflow-hidden shadow-xl z-50 hidden">
-                        <button onclick="exportResult('print')" class="w-full text-left px-4 py-2 hover:theme-bg-light text-sm border-b">인쇄하기</button>
-                        <button onclick="exportResult('pdf')" class="w-full text-left px-4 py-2 hover:theme-bg-light text-sm border-b">PDF 저장</button>
-                        <button onclick="exportResult('png')" class="w-full text-left px-4 py-2 hover:theme-bg-light text-sm">PNG 이미지</button>
+                    <div id="exportMenu" class="card absolute right-0 top-full mt-2 w-48 overflow-hidden shadow-xl z-50 hidden border border-gray-200">
+                        <div class="px-3 py-1 bg-gray-50 text-[10px] font-bold text-gray-400 border-b">현재 반 출력</div>
+                        <button onclick="exportResult('print', 'current')" class="w-full text-left px-4 py-2 hover:theme-bg-light text-sm border-b">🖨️ 인쇄하기</button>
+                        <button onclick="exportResult('pdf', 'current')" class="w-full text-left px-4 py-2 hover:theme-bg-light text-sm border-b">📄 PDF 저장</button>
+                        <button onclick="exportResult('png', 'current')" class="w-full text-left px-4 py-2 hover:theme-bg-light text-sm border-b">🖼️ PNG 이미지</button>
+                        
+                        <div class="px-3 py-1 bg-gray-50 text-[10px] font-bold text-gray-400 border-b">전체 반 일괄 출력</div>
+                        <button onclick="exportResult('print', 'all')" class="w-full text-left px-4 py-2 hover:theme-bg-light text-sm border-b font-bold text-pink-600">📚 전체 일괄 인쇄</button>
+                        <button onclick="exportResult('pdf', 'all')" class="w-full text-left px-4 py-2 hover:theme-bg-light text-sm font-bold text-pink-600">📚 전체 일괄 PDF</button>
                     </div>
                 </div>
             </div>
@@ -135,11 +146,9 @@
 
             <div class="flex-1 min-w-0">
                 <div class="scroll-container card">
-                    <!-- relative 추가하여 안내 문구 위치 고정 -->
                     <div id="printArea" class="relative">
-                        <!-- 안내 문구 추가 (출력 및 캡처 시 제외) -->
                         <div class="no-print absolute top-2 left-4 text-[10px] text-gray-400" data-html2canvas-ignore="true">
-                            [책상을 클릭하면 해당 학생을 고정할 수 있어요.]
+                            [명단에서 학생을 드래그하여 배치하거나, 책상을 클릭해 고정할 수 있어요.]
                         </div>
                         <div id="platformTop" class="platform">교탁 (칠판)</div>
                         <div id="seatGrid"></div>
@@ -200,9 +209,12 @@
     </div>
 
     <script>
-        let classes = JSON.parse(localStorage.getItem('seatPro_v4_data')) || [{ id: Date.now(), name: '1반', students: [], arrangement: [] }];
+        let classes = JSON.parse(localStorage.getItem('seatPro_vFinal_data')) || [{ id: Date.now(), name: '1반', students: [], arrangement: [] }];
         let currentClassId = classes[0].id;
-        let config = JSON.parse(localStorage.getItem('seatPro_v4_config')) || { view: 'student', cols: 6, mode: 'exam', theme: 'pink', noSize: 10, nameSize: 14 };
+        let config = JSON.parse(localStorage.getItem('seatPro_vFinal_config')) || { view: 'student', cols: 6, mode: 'exam', theme: 'pink', noSize: 10, nameSize: 14 };
+        let dragSource = null;
+        let dragSourceType = 'desk'; // 'desk' or 'list'
+        let draggedStudentIdx = null;
 
         const colorThemes = {
             pink: { 50: '#fff5f7', 100: '#fce4ec', 200: '#f8bbd0', 400: '#f06292', 500: '#e91e63', 600: '#d81b60' },
@@ -285,9 +297,21 @@
             document.getElementById('classNameInput').value = cls.name;
             const listEl = document.getElementById('studentList');
             listEl.innerHTML = cls.students.length ? '' : '<li class="italic text-center text-gray-300 py-10">파일 드래그 또는<br>샘플 파일을 확인하세요</li>';
+            
+            // 현재 배치된 학생 번호들 추출
+            const seatedNos = cls.arrangement.filter(s => s).map(s => s.no);
+
             cls.students.forEach((s, i) => {
+                const isSeated = seatedNos.includes(s.no);
                 const li = document.createElement('li');
-                li.className = 'flex items-center gap-2 group p-1 hover:bg-gray-50 rounded-lg';
+                li.className = `flex items-center gap-2 group p-1 rounded-lg student-item ${isSeated ? 'student-seated' : 'hover:bg-gray-50'}`;
+                li.draggable = true;
+                li.ondragstart = (e) => {
+                    dragSourceType = 'list';
+                    draggedStudentIdx = i;
+                    e.dataTransfer.setData('text/plain', i);
+                };
+
                 li.innerHTML = `
                     <input type="text" value="${s.no}" onchange="updateStudentData(${i}, 'no', this.value)" class="edit-input w-8 text-center text-[10px] text-gray-400 font-bold">
                     <input type="text" value="${s.name}" onchange="updateStudentData(${i}, 'name', this.value)" class="edit-input flex-1 font-medium text-sm">
@@ -317,6 +341,7 @@
             const isTeacher = config.view === 'teacher';
             document.getElementById('platformTop').classList.toggle('hidden', isTeacher);
             document.getElementById('platformBottom').classList.toggle('hidden', !isTeacher);
+            
             const totalRows = Math.ceil(Math.max(arrangement.length, 24) / config.cols);
             const totalSeats = totalRows * config.cols;
 
@@ -333,7 +358,12 @@
 
                 if (config.mode === 'pair' && i % config.cols % 2 === 1 && i % config.cols !== config.cols - 1) desk.classList.add('desk-pair-gap');
                 
-                desk.addEventListener('dragstart', (e) => { dragSource = desk; e.dataTransfer.effectAllowed = 'move'; desk.style.opacity = '0.3'; });
+                desk.addEventListener('dragstart', (e) => { 
+                    dragSource = desk; 
+                    dragSourceType = 'desk';
+                    e.dataTransfer.effectAllowed = 'move'; 
+                    desk.style.opacity = '0.3'; 
+                });
                 desk.addEventListener('dragover', (e) => { e.preventDefault(); desk.classList.add('over'); });
                 desk.addEventListener('dragleave', () => desk.classList.remove('over'));
                 desk.addEventListener('drop', handleDrop);
@@ -349,9 +379,35 @@
             }
         }
 
-        function handleDrop(e) { e.preventDefault(); this.classList.remove('over'); dragSource.style.opacity = '1'; if (dragSource !== this) { const cls = getCurrentClass(); const sIdx = parseInt(dragSource.dataset.index), dIdx = parseInt(this.dataset.index); [cls.arrangement[sIdx], cls.arrangement[dIdx]] = [cls.arrangement[dIdx], cls.arrangement[sIdx]]; saveData(); renderDesks(cls.arrangement); } }
+        function handleDrop(e) {
+            e.preventDefault();
+            this.classList.remove('over');
+            const cls = getCurrentClass();
+            const destIdx = parseInt(this.dataset.index);
+
+            if (dragSourceType === 'desk') {
+                dragSource.style.opacity = '1';
+                if (dragSource !== this) {
+                    const sIdx = parseInt(dragSource.dataset.index);
+                    [cls.arrangement[sIdx], cls.arrangement[destIdx]] = [cls.arrangement[destIdx], cls.arrangement[sIdx]];
+                }
+            } else if (dragSourceType === 'list') {
+                const studentToPlace = cls.students[draggedStudentIdx];
+                
+                // 이미 다른 자리에 앉아있다면 그 자리는 비움
+                const existingIdx = cls.arrangement.findIndex(s => s && s.no === studentToPlace.no);
+                if (existingIdx !== -1) cls.arrangement[existingIdx] = null;
+                
+                // 해당 자리에 배치
+                cls.arrangement[destIdx] = { ...studentToPlace, isFixed: false };
+            }
+            
+            saveData();
+            loadClassData(); // 명단 상태(투명도) 업데이트를 위해 호출
+        }
+
         function getCurrentClass() { return classes.find(c => c.id === currentClassId); }
-        function saveData() { localStorage.setItem('seatPro_v4_data', JSON.stringify(classes)); localStorage.setItem('seatPro_v4_config', JSON.stringify(config)); }
+        function saveData() { localStorage.setItem('seatPro_vFinal_data', JSON.stringify(classes)); localStorage.setItem('seatPro_vFinal_config', JSON.stringify(config)); }
         function renderTabs() {
             const container = document.getElementById('classTabs'); container.innerHTML = '';
             classes.forEach(cls => {
@@ -365,15 +421,26 @@
         function deleteClass() { if (classes.length > 1 && confirm('현재 반을 삭제하시겠습니까?')) { classes = classes.filter(c => c.id !== currentClassId); currentClassId = classes[0].id; saveData(); renderTabs(); loadClassData(); } }
         function renameClass(v) { getCurrentClass().name = v; saveData(); renderTabs(); }
         function addStudentManual() { const input = document.getElementById('manualNameInput'); const name = input.value.trim(); if (!name) return; const cls = getCurrentClass(); const no = cls.students.length > 0 ? Math.max(...cls.students.map(s => parseInt(s.no))) + 1 : 1; cls.students.push({ no, name, isFixed: false }); input.value = ''; saveData(); loadClassData(); }
-        function removeStudent(idx) { getCurrentClass().students.splice(idx, 1); saveData(); loadClassData(); }
+        function removeStudent(idx) { 
+            const cls = getCurrentClass();
+            const student = cls.students[idx];
+            // 배치에서도 제거
+            const arrIdx = cls.arrangement.findIndex(s => s && s.no === student.no);
+            if (arrIdx !== -1) cls.arrangement[arrIdx] = null;
+            cls.students.splice(idx, 1); 
+            saveData(); 
+            loadClassData(); 
+        }
         
         function arrangeSeats() {
             const cls = getCurrentClass();
             if (!cls.students.length) return alert('명단을 등록하세요.');
             const totalRows = Math.ceil(Math.max(cls.students.length, 24) / config.cols);
             const totalSeats = totalRows * config.cols;
-            if (!cls.arrangement || cls.arrangement.length === 0) {
+            if (!cls.arrangement || cls.arrangement.length < totalSeats) { 
+                const oldArr = cls.arrangement || [];
                 cls.arrangement = new Array(totalSeats).fill(null);
+                oldArr.forEach((s, i) => { if(i < totalSeats) cls.arrangement[i] = s; });
             }
             const fixedStudentNos = cls.arrangement.filter(s => s && s.isFixed).map(s => s.no);
             let movableStudents = cls.students.filter(s => !fixedStudentNos.includes(s.no));
@@ -388,12 +455,7 @@
             }
 
             const newArrangement = new Array(totalSeats).fill(null);
-            cls.arrangement.forEach((s, idx) => {
-                if (s && s.isFixed && idx < totalSeats) {
-                    newArrangement[idx] = s;
-                }
-            });
-
+            cls.arrangement.forEach((s, idx) => { if (s && s.isFixed && idx < totalSeats) { newArrangement[idx] = s; } });
             let movableIdx = 0;
             for (let i = 0; i < totalSeats; i++) {
                 if (!newArrangement[i] && movableIdx < movableStudents.length) {
@@ -401,27 +463,90 @@
                     movableIdx++;
                 }
             }
-            cls.arrangement = newArrangement;
-            saveData();
-            renderDesks(cls.arrangement);
+            cls.arrangement = newArrangement; saveData(); loadClassData();
         }
 
-        function syncPatternToAll() { const cur = getCurrentClass(); if (!cur.arrangement.length) return alert('배치를 먼저 하세요.'); const pattern = cur.arrangement.map(s => s ? s.no : null); classes.forEach(cls => { if (cls.id !== currentClassId) cls.arrangement = pattern.map(no => no ? (cls.students.find(s => s.no == no) || null) : null); }); saveData(); alert('모든 반에 동일 패턴이 적용되었습니다!'); }
+        function syncPatternToAll() { 
+            const cur = getCurrentClass(); 
+            if (!cur.arrangement.length) return alert('배치를 먼저 하세요.'); 
+            const pattern = cur.arrangement.map(s => s ? s.no : null); 
+            classes.forEach(cls => { 
+                if (cls.id !== currentClassId) {
+                    cls.arrangement = pattern.map(no => no ? (cls.students.find(s => s.no == no) || null) : null); 
+                }
+            }); 
+            saveData(); 
+            loadClassData();
+            alert('모든 반에 동일 패턴이 적용되었습니다!'); 
+        }
+
         function setView(v) { config.view = v; document.getElementById('viewBtnStudent').className = `px-4 py-1 rounded-lg text-sm font-bold ${v === 'student' ? 'tab-active' : 'bg-gray-100 text-gray-400'}`; document.getElementById('viewBtnTeacher').className = `px-4 py-1 rounded-lg text-sm font-bold ${v === 'teacher' ? 'tab-active' : 'bg-gray-100 text-gray-400'}`; renderDesks(getCurrentClass().arrangement); }
         function toggleExportMenu() { document.getElementById('exportMenu').classList.toggle('hidden'); }
         function openSettings() { document.getElementById('settingsModal').classList.replace('hidden', 'flex'); }
         function closeSettings() { document.getElementById('settingsModal').classList.replace('flex', 'hidden'); }
         function saveSettings() { config.cols = parseInt(document.getElementById('colCount').value) || 6; config.mode = document.getElementById('layoutMode').value; saveData(); renderDesks(getCurrentClass().arrangement); closeSettings(); }
-        async function exportResult(type) {
-            const el = document.getElementById('printArea');
-            document.getElementById('exportMenu').classList.add('hidden');
-            if (type === 'print') window.print();
-            else {
-                const canvas = await html2canvas(el, { scale: 2 });
-                if (type === 'png') { const a = document.createElement('a'); a.download = `자리배치_${getCurrentClass().name}.png`; a.href = canvas.toDataURL(); a.click(); }
-                else if (type === 'pdf') { const { jsPDF } = window.jspdf; const pdf = new jsPDF('l', 'mm', 'a4'); const w = pdf.internal.pageSize.getWidth(); const h = (canvas.height * w) / canvas.width; pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, w, h); pdf.save(`자리배치_${getCurrentClass().name}.pdf`); }
+        
+        async function exportResult(type, target) {
+            const menu = document.getElementById('exportMenu');
+            menu.classList.add('hidden');
+            const originalClassId = currentClassId; 
+            const printArea = document.getElementById('printArea');
+
+            if (target === 'current') {
+                if (type === 'print') { window.print(); } 
+                else {
+                    const canvas = await html2canvas(printArea, { scale: 2 });
+                    if (type === 'png') {
+                        const a = document.createElement('a');
+                        a.download = `자리배치_${getCurrentClass().name}.png`;
+                        a.href = canvas.toDataURL(); a.click();
+                    } else if (type === 'pdf') {
+                        const { jsPDF } = window.jspdf;
+                        const pdf = new jsPDF('l', 'mm', 'a4');
+                        const w = pdf.internal.pageSize.getWidth();
+                        const h = (canvas.height * w) / canvas.width;
+                        pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, w, h);
+                        pdf.save(`자리배치_${getCurrentClass().name}.pdf`);
+                    }
+                }
+            } else if (target === 'all') {
+                if (type === 'print') {
+                    const tempPrintDiv = document.createElement('div');
+                    tempPrintDiv.className = 'fixed inset-0 bg-white z-[9999] overflow-auto p-0 m-0';
+                    for (const cls of classes) {
+                        currentClassId = cls.id;
+                        renderDesks(cls.arrangement);
+                        const clone = printArea.cloneNode(true);
+                        clone.style.pageBreakAfter = 'always';
+                        clone.style.marginBottom = '50px';
+                        const guide = clone.querySelector('.no-print');
+                        if (guide) guide.remove();
+                        tempPrintDiv.appendChild(clone);
+                    }
+                    document.body.appendChild(tempPrintDiv);
+                    window.print();
+                    document.body.removeChild(tempPrintDiv);
+                    currentClassId = originalClassId; renderTabs(); loadClassData();
+                } else if (type === 'pdf') {
+                    const { jsPDF } = window.jspdf;
+                    const pdf = new jsPDF('l', 'mm', 'a4');
+                    for (let i = 0; i < classes.length; i++) {
+                        const cls = classes[i];
+                        currentClassId = cls.id;
+                        renderDesks(cls.arrangement);
+                        const canvas = await html2canvas(printArea, { scale: 2 });
+                        const w = pdf.internal.pageSize.getWidth();
+                        const h = (canvas.height * w) / canvas.width;
+                        if (i > 0) pdf.addPage();
+                        pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, w, h);
+                        pdf.text(cls.name, 10, 10);
+                    }
+                    pdf.save(`전체학급_자리배치도.pdf`);
+                    currentClassId = originalClassId; renderTabs(); loadClassData();
+                }
             }
         }
+
         function renderDesksByCurrent() { renderDesks(getCurrentClass().arrangement); }
         window.onclick = (e) => { if (!e.target.closest('.relative') && !e.target.closest('#exportMenu')) document.getElementById('exportMenu').classList.add('hidden'); };
     </script>
